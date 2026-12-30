@@ -823,6 +823,7 @@
             font-size: 0.95rem;
         }
         .form-feedback.show { display: block; }
+        .form-feedback.error { background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
         .form-alt { margin: 1rem 0 0; font-size: 0.9rem; color: var(--text-muted); text-align: center; }
         .visually-hidden {
             position: absolute !important;
@@ -951,6 +952,7 @@
             .reveal.visible { animation: none; }
         }
     </style>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to main content</a>
@@ -1263,10 +1265,7 @@
                     </div>
 
                     <div class="contact-section">
-                        <form id="lead-form" action="https://formsubmit.co/waderaid@hotmail.com" method="POST">
-                            <input type="hidden" name="_subject" value="New Wade Williams Wired inquiry">
-                            <input type="hidden" name="_template" value="table">
-                            <input type="hidden" name="_next" value="https://wadewilliamswired.com/?sent=1">
+                        <form id="lead-form" action="/api/contact" method="POST">
                             <input type="hidden" name="service" id="service-field" value="AI Workflow &amp; Admin Automation">
                             <!-- Spam honeypot: leave blank. Real users never see this field. -->
                             <label class="visually-hidden" for="honeypot">Leave this field empty</label>
@@ -1304,6 +1303,8 @@
                                 <label for="message">Project Details *</label>
                                 <textarea id="message" name="message" required aria-required="true" placeholder="Tell me about the manual work you want automated, or the website you need..."></textarea>
                             </div>
+
+                            <div class="cf-turnstile" data-sitekey="0x4AAAAAAHJ25GBk9oJp3w3m" data-theme="dark" data-size="flexible" style="margin-bottom:1rem;"></div>
 
                             <button type="submit" id="submit-btn" class="submit-btn">Send Request to Wade →</button>
                             <div id="form-feedback" class="form-feedback" role="status" aria-live="polite"></div>
@@ -1689,21 +1690,49 @@
             });
         });
 
-        /* 8. Form submit feedback (prevent double submits) */
+        /* 8. Send the contact form to our own /api/contact handler */
         var leadForm = document.getElementById('lead-form');
         var submitBtn = document.getElementById('submit-btn');
+        var feedback = document.getElementById('form-feedback');
+        var SENT = '✓ Thanks — your request was sent to Wade. He usually replies the same business day. Prefer email? Write to wadewilliams@wadewilliamswired.com directly.';
+        var FAILED = 'Sorry, that did not send. Please try again, or email wadewilliams@wadewilliamswired.com.';
+        var PROBLEMS = {
+            bot_check: 'Please wait for the “verify you are human” check to finish, then send again.',
+            slow_down: 'Your last message just went through. Please wait a minute before sending another.',
+            bad_input: 'Please check your name, email address and project details.'
+        };
+        function showFeedback(message, isError) {
+            feedback.textContent = message;
+            feedback.classList.toggle('error', !!isError);
+            feedback.classList.add('show');
+        }
         if (leadForm && submitBtn) {
-            leadForm.addEventListener('submit', function () {
+            var label = submitBtn.textContent;
+            leadForm.addEventListener('submit', function (event) {
+                event.preventDefault();
                 submitBtn.disabled = true;
                 submitBtn.textContent = 'Sending Request to Wade...';
+                feedback.classList.remove('show');
+                fetch('/api/contact', { method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams(new FormData(leadForm)) })
+                    .then(function (r) { return r.json(); })
+                    .then(function (r) {
+                        if (!r.ok) return showFeedback(PROBLEMS[r.error] || FAILED, true);
+                        leadForm.reset();
+                        showFeedback(SENT);
+                    })
+                    .catch(function () { showFeedback(FAILED, true); })
+                    .then(function () {
+                        submitBtn.disabled = false;
+                        submitBtn.textContent = label;
+                        if (window.turnstile) window.turnstile.reset();
+                    });
             });
         }
 
-        /* 9. Post-submit confirmation (FormSubmit redirects back here with ?sent=1) */
-        var feedback = document.getElementById('form-feedback');
-        if (window.location.search.indexOf('sent=1') !== -1) {
-            feedback.textContent = '✓ Thanks — your request was sent to Wade. He usually replies the same business day. Prefer email? Write to wadewilliams@wadewilliamswired.com directly.';
-            feedback.classList.add('show');
+        /* 9. Confirmation when the form was posted without fetch */
+        var sent = /[?&]sent=([01])/.exec(window.location.search);
+        if (sent) {
+            showFeedback(sent[1] === '1' ? SENT : FAILED, sent[1] === '0');
             var contactSection = document.getElementById('contact');
             if (contactSection) contactSection.scrollIntoView();
         }
